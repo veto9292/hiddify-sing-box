@@ -22,7 +22,8 @@ import (
 // port, and the protocol carries no domain names.
 
 // errQUIC refuses UDP to port 443. QUIC over udpgw rides the tunnel's TCP connection and is
-// slower than the TCP the browser falls back to, through the same tunnel.
+// slower than the TCP the browser falls back to, through the same tunnel. A handshake alone
+// (adapter.WithQUICHandshake) is carried.
 var errQUIC = E.New("QUIC (UDP port 443) is not carried by psiphon: the browser falls back to TCP")
 
 // flowIdleTimeout closes a flow of a packet connection that sent and received nothing for that
@@ -66,7 +67,8 @@ func (h *Outbound) dialUDP(ctx context.Context, destination M.Socksaddr) (net.Co
 // ListenPacketWithDestination answers the address a domain resolved to, so that the router maps
 // the replies back to the domain.
 func (h *Outbound) ListenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, error) {
-	if isQUIC(destination) {
+	handshake := adapter.IsQUICHandshake(ctx)
+	if isQUIC(destination) && !handshake {
 		return nil, netip.Addr{}, errQUIC
 	}
 	address, err := h.resolveUDP(ctx, destination)
@@ -74,7 +76,9 @@ func (h *Outbound) ListenPacketWithDestination(ctx context.Context, destination 
 		return nil, netip.Addr{}, err
 	}
 	h.logger.InfoContext(ctx, "outbound packet connection to ", destination)
-	return newUDPGWPacketConn(h.logger, h.psiphon.DialUDP), address, nil
+	conn := newUDPGWPacketConn(h.logger, h.psiphon.DialUDP)
+	conn.quic = handshake
+	return conn, address, nil
 }
 
 // udpgwPacketConn is an unconnected packet connection over udpgw: it opens a flow for each
@@ -85,6 +89,7 @@ type udpgwPacketConn struct {
 	incoming chan udpgwPacket
 	deadline pipe.Deadline
 	done     chan struct{}
+	quic     bool // carries QUIC too, a handshake
 
 	access    sync.Mutex
 	flows     map[netip.AddrPort]*udpgwFlowConn
@@ -136,7 +141,7 @@ func (c *udpgwPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 		c.logger.Debug("psiphon: dropped UDP packet to non-IP destination ", destination)
 		return len(p), nil
 	}
-	if isQUIC(destination) {
+	if isQUIC(destination) && !c.quic {
 		c.logger.Debug("psiphon: dropped QUIC packet to ", destination)
 		return len(p), nil
 	}

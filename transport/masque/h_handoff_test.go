@@ -16,6 +16,7 @@ import (
 	connectip "github.com/Diniboy1123/connect-ip-go"
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -103,10 +104,14 @@ type hDetour struct {
 	locals []string
 	conns  []net.PacketConn
 	dials  atomic.Int32
+	marked atomic.Int32 // dials marked as a QUIC handshake
 }
 
 func (d *hDetour) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
 	d.dials.Add(1)
+	if adapter.IsQUICHandshake(ctx) {
+		d.marked.Add(1)
+	}
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		return nil, err
@@ -203,6 +208,7 @@ func TestH_HandoffMovesConnection(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.close()
 	require.EqualValues(t, 1, detour.dials.Load())
+	require.EqualValues(t, 1, detour.marked.Load(), "Psiphon refuses QUIC that is not marked as a handshake")
 	detourAddress := detour.locals[0]
 	all := sources.since(0)
 	require.Equal(t, detourAddress, all[0], "the handshake came through the detour")

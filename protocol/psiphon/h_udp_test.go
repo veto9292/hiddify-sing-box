@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	M "github.com/sagernet/sing/common/metadata"
@@ -77,6 +78,18 @@ func TestH_OutboundCarriesUDP(t *testing.T) {
 	require.ErrorIs(t, err, errQUIC)
 	_, err = h.DialContext(context.Background(), N.NetworkUDP, M.ParseSocksaddr("198.51.100.7:443"))
 	require.ErrorIs(t, err, errQUIC)
+}
+
+// MASQUE's handshake_detour makes a QUIC handshake through Psiphon, to a gateway on port 443: it was
+// refused as a browser's QUIC is (hiddify-core#272).
+func TestH_OutboundCarriesQUICHandshake(t *testing.T) {
+	h := newTestOutbound(t, option.PsiphonOutboundOptions{})
+	conn, err := h.ListenPacket(adapter.WithQUICHandshake(context.Background()), M.ParseSocksaddr("198.51.100.7:443"))
+	require.NoError(t, err)
+	defer conn.Close()
+	// no controller in this test: the flow is opened, not dropped, and fails here
+	_, err = conn.WriteTo([]byte("initial"), &net.UDPAddr{IP: net.IPv4(198, 51, 100, 7), Port: 443})
+	require.ErrorContains(t, err, "controller not initialized")
 }
 
 // One packet connection writes to several destinations (STUN, a game's servers): each gets a flow

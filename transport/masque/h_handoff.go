@@ -14,6 +14,7 @@ import (
 	connectip "github.com/Diniboy1123/connect-ip-go"
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
+	"github.com/sagernet/sing-box/adapter"
 	qtls "github.com/sagernet/sing-quic"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
@@ -409,7 +410,8 @@ func (d *handoffDetourDialer) ListenPacket(ctx context.Context, destination M.So
 	// the detour does not see this handoff: a MASQUE tunnel as the detour would otherwise dial its
 	// own QUIC connection into this handoff's state
 	ctx = context.WithValue(ctx, handoffDialKey{}, (*handoffDial)(nil))
-	conn, err := d.Dialer.ListenPacket(ctx, destination)
+	// Psiphon refuses other QUIC
+	conn, err := d.Dialer.ListenPacket(adapter.WithQUICHandshake(ctx), destination)
 	if err != nil {
 		return nil, err
 	}
